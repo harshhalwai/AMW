@@ -42,6 +42,13 @@ frontend/.env
 media/
 backend/media/
 
+# Database Backups & Migration Exports (never commit data dumps)
+backups/
+backend/backups/
+*.sql.gz
+*backup*.sql
+*export*.json
+
 # Logs
 logs/
 *.log

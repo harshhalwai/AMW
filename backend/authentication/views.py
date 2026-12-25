@@ -14,6 +14,19 @@ from customers.models import CustomerProfile
 from employees.models import EmployeeProfile
 
 
+from datetime import timedelta
+
+from django.utils import timezone
+from django.contrib.auth.hashers import make_password, check_password
+from rest_framework_simplejwt.tokens import RefreshToken
+
+from .otp_utils import (
+    generate_otp,
+    send_email_otp,
+    send_sms_otp
+)
+
+
 User = get_user_model()
 
 def get_tokens_for_user(user):
@@ -130,80 +143,237 @@ class LoginView(APIView):
 
 
 class SendOtpView(APIView):
+
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
-        mobile_or_email = request.data.get("mobile", "").strip()
-        purpose = request.data.get("purpose", "login")  # login or delivery
-        job_sheet_no = request.data.get("job_sheet_no")
 
-        if not mobile_or_email:
-            return Response({"error": "Mobile number or Email is required"}, status=status.HTTP_400_BAD_REQUEST)
+        identifier = request.data.get("identifier", "").strip()
+        purpose = request.data.get("purpose", "login")
 
-        # Find customer user
-        user = User.objects.filter(role="customer").filter(
-            models.Q(mobile=mobile_or_email) | models.Q(email__iexact=mobile_or_email)
-        ).first()
+        if purpose != "login":
+            return Response(
+                {"error": "Unsupported OTP purpose"},
+                status=400
+            )
 
-        if not user:
-            return Response({"error": "Customer not found"}, status=status.HTTP_404_NOT_FOUND)
+        if not identifier:
+            return Response(
+                {"error": "Mobile or email is required"},
+                status=400
+            )
 
-        if not user.mobile:
-            return Response({"error": "Customer mobile number not set"}, status=status.HTTP_400_BAD_REQUEST)
+        # Automatically identify channel
+        if "@" in identifier:
 
-        # Generate 6 digit code
-        code = str(random.randint(100000, 999999))
-        
-        # Save record
-        OtpRecord.objects.create(
-            mobile=user.mobile,
-            code=code,
-            purpose=purpose,
-            job_sheet_no=job_sheet_no
+            channel = "email"
+
+            user = User.objects.filter(
+                email__iexact=identifier,
+                role="customer"
+            ).first()
+
+            destination = user.email if user else None
+
+        else:
+
+            channel = "sms"
+
+            user = User.objects.filter(
+                mobile=identifier,
+                role="customer"
+            ).first()
+
+            destination = user.mobile if user else None
+
+        if not user or not destination:
+
+            return Response(
+                {"error": "Customer account not found"},
+                status=404
+            )
+
+        # Resend cooldown: 60 seconds
+        recent = OtpRecord.objects.filter(
+            mobile=user.mobile or "",
+            email=user.email or "",
+            purpose="login",
+            created_at__gte=timezone.now() - timedelta(seconds=60)
+        ).exists()
+
+        if recent:
+
+            return Response(
+                {"error": "Please wait 60 seconds before requesting another OTP"},
+                status=429
+            )
+
+        # Maximum 3 requests per hour
+        hourly_count = OtpRecord.objects.filter(
+            mobile=user.mobile or "",
+            email=user.email or "",
+            purpose="login",
+            created_at__gte=timezone.now() - timedelta(hours=1)
+        ).count()
+
+        if hourly_count >= 3:
+
+            return Response(
+                {"error": "OTP request limit reached. Try again later."},
+                status=429
+            )
+
+        otp = generate_otp()
+
+        otp_record = OtpRecord.objects.create(
+
+            mobile=user.mobile or "",
+
+            email=user.email or "",
+
+            channel=channel,
+
+            code_hash=make_password(otp),
+
+            purpose="login",
+
+            expires_at=timezone.now() + timedelta(minutes=5)
+
         )
 
-        # In production, integrate actual SMS gateway.
-        # For our demo / API response, we return the OTP code directly.
+        try:
+
+            if channel == "email":
+
+                send_email_otp(destination, otp)
+
+            else:
+
+                send_sms_otp(destination, otp)
+
+        except Exception:
+
+            otp_record.delete()
+
+            return Response(
+                {"error": "Unable to send OTP. Please try again."},
+                status=503
+            )
+
         return Response({
-            "message": f"OTP sent to {user.mobile}",
-            "demo_otp": code  # Return code for testing/development simulation
-        }, status=status.HTTP_200_OK)
+
+            "message": f"OTP sent successfully through {channel}",
+
+            "channel": channel,
+
+            "expires_in": 300
+
+        }, status=200)
 
 
 class VerifyOtpView(APIView):
+
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
-        mobile = request.data.get("mobile", "").strip()
-        code = request.data.get("otp_code", "").strip()
-        purpose = request.data.get("purpose", "delivery")
-        job_sheet_no = request.data.get("job_sheet_no")
 
-        if not mobile or not code:
-            return Response({"error": "Mobile and OTP code are required"}, status=status.HTTP_400_BAD_REQUEST)
+        identifier = request.data.get("identifier", "").strip()
+        otp_code = request.data.get("otp_code", "").strip()
+        purpose = request.data.get("purpose", "login")
 
-        # Verify OTP
-        ten_minutes_ago = timezone.now() - timedelta(minutes=10)
-        otp_rec = OtpRecord.objects.filter(
-            mobile=mobile,
-            code=code,
-            purpose=purpose,
+        if not identifier or not otp_code:
+
+            return Response(
+                {"error": "Identifier and OTP are required"},
+                status=400
+            )
+
+        if purpose != "login":
+
+            return Response(
+                {"error": "Unsupported OTP purpose"},
+                status=400
+            )
+
+        if "@" in identifier:
+
+            lookup = OtpRecord.objects.filter(
+                email__iexact=identifier,
+                channel="email"
+            )
+
+            user = User.objects.filter(
+                email__iexact=identifier,
+                role="customer"
+            ).first()
+
+        else:
+
+            lookup = OtpRecord.objects.filter(
+                mobile=identifier,
+                channel="sms"
+            )
+
+            user = User.objects.filter(
+                mobile=identifier,
+                role="customer"
+            ).first()
+
+        if not user:
+
+            return Response(
+                {"error": "Customer not found"},
+                status=404
+            )
+
+        otp_record = lookup.filter(
+            purpose="login",
             is_verified=False,
-            created_at__gte=ten_minutes_ago
-        )
-        if job_sheet_no:
-            otp_rec = otp_rec.filter(job_sheet_no=job_sheet_no)
-
-        otp_record = otp_rec.last()
+            expires_at__gt=timezone.now()
+        ).order_by("-created_at").first()
 
         if not otp_record:
-            return Response({"verified": False, "error": "Invalid or expired OTP"}, status=status.HTTP_400_BAD_REQUEST)
+
+            return Response(
+                {"error": "OTP expired or not found"},
+                status=400
+            )
+
+        if otp_record.attempts >= 5:
+
+            return Response(
+                {"error": "Maximum OTP attempts exceeded"},
+                status=429
+            )
+
+        if not check_password(
+            otp_code,
+            otp_record.code_hash
+        ):
+
+            otp_record.attempts += 1
+            otp_record.save(update_fields=["attempts"])
+
+            return Response(
+                {"error": "Incorrect OTP"},
+                status=400
+            )
 
         otp_record.is_verified = True
-        otp_record.save()
+        otp_record.save(update_fields=["is_verified"])
 
-        return Response({"verified": True, "message": "OTP verified successfully"}, status=status.HTTP_200_OK)
+        # Generate JWT
+        tokens = get_tokens_for_user(user)
 
+        return Response({
+
+            "message": "OTP verified successfully",
+
+            "tokens": tokens,
+
+            "user": UserSerializer(user).data
+
+        }, status=200)
 
 class MeView(APIView):
     permission_classes = [permissions.IsAuthenticated]

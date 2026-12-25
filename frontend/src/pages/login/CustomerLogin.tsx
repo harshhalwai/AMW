@@ -50,46 +50,96 @@ export function CustomerLogin() {
     }
   };
 
-  const sendOtp = async () => {
-    try {
-      const code = await Otp.generate(otpId, "login");
-      toast.success(`OTP code dispatched`, {
-        description: `Demo OTP: ${code}`,
-        duration: 9000,
-      });
-      setOtpStep(true);
-    } catch (err: any) {
-      toast.error(err.message || "Failed to send OTP");
-    }
-  };
+const sendOtp = async () => {
 
-  const verifyOtp = async () => {
-    setLoading(true);
-    try {
-      const res = await apiRequest("/api/auth/login/", {
+  setLoading(true);
+
+  try {
+
+    const res = await apiRequest(
+      "/api/auth/send-otp/",
+      {
         method: "POST",
+
         body: JSON.stringify({
-          role: "customer",
-          username: otpId,
+          identifier: otpId,
+          purpose: "login"
+        })
+      }
+    );
+
+    toast.success(res.message);
+
+    setOtpStep(true);
+
+  } catch (err: any) {
+
+    toast.error(err.message || "OTP sending failed");
+
+  } finally {
+
+    setLoading(false);
+
+  }
+};
+
+
+const verifyOtp = async () => {
+
+  setLoading(true);
+
+  try {
+
+    const res = await apiRequest(
+      "/api/auth/verify-otp/",
+      {
+        method: "POST",
+
+        body: JSON.stringify({
+
+          identifier: otpId,
+
           otp_code: otpInput,
-        }),
-      });
 
-      const sessionObj = {
-        role: "customer" as const,
-        userId: String(res.user.customer_profile?.customer_id || res.user.username),
-        name: res.user.name,
-      };
+          purpose: "login"
 
-      await signIn(sessionObj, res.tokens.access, res.tokens.refresh);
-      toast.success(`Welcome ${res.user.name}`);
-      navigate("/app/dashboard");
-    } catch (err: any) {
-      toast.error(err.message || "Invalid OTP code");
-    } finally {
-      setLoading(false);
-    }
-  };
+        })
+      }
+    );
+
+    const sessionObj = {
+
+      role: "customer" as const,
+
+      userId: String(
+        res.user.customer_profile?.customer_id ||
+        res.user.username
+      ),
+
+      name: res.user.name
+
+    };
+
+    await signIn(
+      sessionObj,
+      res.tokens.access,
+      res.tokens.refresh
+    );
+
+    toast.success(`Welcome ${res.user.name}`);
+
+    navigate("/app/dashboard");
+
+  } catch (err: any) {
+
+    toast.error(err.message || "OTP verification failed");
+
+  } finally {
+
+    setLoading(false);
+
+  }
+};
 
   return (
     <AuthShell
@@ -141,11 +191,11 @@ export function CustomerLogin() {
         <TabsContent value="otp">
           <div className="space-y-4 mt-4 text-xs">
             <div>
-              <Label>Registered Mobile Number</Label>
+              <Label>Registered Mobile Number or Email</Label>
               <Input
                 value={otpId}
                 onChange={e => setOtpId(e.target.value)}
-                placeholder="9123456780"
+                placeholder="9876543210 or customer@gmail.com"
                 className="mt-1 bg-secondary/50 border-border text-white rounded-xl font-mono"
               />
             </div>
