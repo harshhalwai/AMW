@@ -200,9 +200,11 @@ if DEBUG:
 else:
     cors_env = os.getenv("CORS_ALLOWED_ORIGINS", "")
     if cors_env:
-        CORS_ALLOWED_ORIGINS = [x.strip() for x in cors_env.split(",") if x.strip()]
+        CORS_ALLOWED_ORIGINS = [x.strip().rstrip("/") for x in cors_env.split(",") if x.strip()]
     else:
-        CORS_ALLOW_ALL_ORIGINS = True
+        CORS_ALLOWED_ORIGINS = [
+            "https://amw-git-main-tilakhalwai2006-5069s-projects.vercel.app",
+        ]
     CORS_ALLOW_CREDENTIALS = True
 
 csrf_env = os.getenv("CSRF_TRUSTED_ORIGINS", "")
@@ -237,10 +239,6 @@ SIMPLE_JWT = {
     "USER_ID_FIELD": "id",
     "USER_ID_CLAIM": "user_id",
 }
-
-
-
-
 
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 

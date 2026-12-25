@@ -45,6 +45,7 @@ class OtpRecord(models.Model):
         ("email", "Email"),
     )
 
+    # Existing fields - preserved for compatibility
     mobile = models.CharField(
         max_length=15,
         blank=True,
@@ -56,14 +57,15 @@ class OtpRecord(models.Model):
         default=""
     )
 
-    # Existing delivery OTP compatibility
+    # Existing delivery OTP field.
+    # Do not use this field for new login OTPs.
     code = models.CharField(
         max_length=6,
         blank=True,
         default=""
     )
 
-    # New secure login OTP fields
+    # New authentication fields
     channel = models.CharField(
         max_length=10,
         choices=CHANNEL_CHOICES,
@@ -81,8 +83,11 @@ class OtpRecord(models.Model):
         blank=True
     )
 
-    attempts = models.PositiveSmallIntegerField(default=0)
+    attempts = models.PositiveSmallIntegerField(
+        default=0
+    )
 
+    # Existing fields - preserved
     purpose = models.CharField(
         max_length=20,
         choices=PURPOSE_CHOICES,
@@ -95,9 +100,17 @@ class OtpRecord(models.Model):
         blank=True
     )
 
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = models.DateTimeField(
+        auto_now_add=True
+    )
 
-    is_verified = models.BooleanField(default=False)
+    is_verified = models.BooleanField(
+        default=False
+    )
 
     def __str__(self):
-        return f"OTP record for {self.email or self.mobile} ({self.purpose})"
+        return (
+            f"OTP record for "
+            f"{self.email or self.mobile} "
+            f"({self.purpose})"
+        )
